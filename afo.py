@@ -1,8 +1,10 @@
-"""Parameter checks, presets and optional OpenSCAD render for the demo AFO shell.
+"""Parameter checks, presets, renders, mass estimate and sweep gallery for the demo AFO shell.
 
 DEMONSTRATION ONLY. Not a medical device. Not for patient use.
-Standard library only. Run: py -3 afo.py
+Standard library only. Run: py -3 afo.py   (add --sweep for the gallery, --help for all options)
 """
+import argparse
+import html
 import json
 import math
 import os
@@ -14,10 +16,12 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SCAD = HERE / "afo_shell.scad"
+VIEW_SCAD = HERE / "stl_view.scad"
 PRESET_FILE = HERE / "presets" / "afo_presets.json"
+SWEEP_FILE = HERE / "presets" / "sweep_presets.json"
 OUT_DIR = HERE / "out"
 
-# name: (min, max, integer?)  All lengths in mm.
+# name: (min, max, integer?)  Lengths in mm, angles in degrees.
 RANGES = {
     "foot_length": (120, 320, False),
     "forefoot_width": (50, 120, False),
@@ -29,6 +33,18 @@ RANGES = {
     "trimline_height": (10, 60, False),
     "strap_slot_count": (0, 4, True),
     "strap_slot_width": (15, 50, False),
+    "ankle_angle": (-15, 15, False),
+    "rim_flare": (0, 10, False),
+    "edge_radius": (0, 10, False),
+    "vent_rows": (0, 4, True),
+    "vent_cols": (0, 4, True),
+    "vent_diameter": (4, 12, False),
+}
+
+# name: allowed text values. The first value is the default.
+CHOICES = {
+    "side": ("right", "left"),
+    "foot_plate": ("full", "three_quarter"),
 }
 
 # Three synthetic sizes. Not taken from any person.
@@ -38,23 +54,52 @@ PRESETS = {
         "ankle_width": 48, "calf_circumference": 220, "shell_height": 200,
         "wall_thickness": 3.0, "trimline_height": 20,
         "strap_slot_count": 1, "strap_slot_width": 25,
+        "ankle_angle": 0, "rim_flare": 3, "edge_radius": 4,
+        "vent_rows": 2, "vent_cols": 1, "vent_diameter": 6,
+        "side": "left", "foot_plate": "three_quarter",
     },
     "DEMO-M": {
         "foot_length": 240, "forefoot_width": 90, "heel_width": 62,
         "ankle_width": 66, "calf_circumference": 340, "shell_height": 320,
         "wall_thickness": 3.5, "trimline_height": 30,
         "strap_slot_count": 2, "strap_slot_width": 30,
+        "ankle_angle": 0, "rim_flare": 4, "edge_radius": 5,
+        "vent_rows": 3, "vent_cols": 2, "vent_diameter": 8,
+        "side": "right", "foot_plate": "full",
     },
     "DEMO-L": {
         "foot_length": 290, "forefoot_width": 108, "heel_width": 74,
         "ankle_width": 80, "calf_circumference": 410, "shell_height": 390,
         "wall_thickness": 4.5, "trimline_height": 40,
         "strap_slot_count": 3, "strap_slot_width": 38,
+        "ankle_angle": 5, "rim_flare": 5, "edge_radius": 6,
+        "vent_rows": 4, "vent_cols": 2, "vent_diameter": 10,
+        "side": "right", "foot_plate": "full",
     },
 }
 
+# Sweep gallery: change one parameter of the base preset at a time.
+SWEEP_BASE = "DEMO-M"
+SWEEP = (
+    ("ankle_angle", (-10, 10)),
+    ("rim_flare", (0, 8)),
+    ("vent_rows", (0, 4)),
+    ("foot_plate", ("three_quarter",)),
+    ("side", ("left",)),
+)
+
+# Typical handbook densities in g/cm3 for generic polymers.
+MATERIALS = {"PP": 0.90, "PA12": 1.01, "PLA": 1.24, "PETG": 1.27}
+
 CALF_RATIO = 0.85
-SLOT_GAP_MIN = 10  # minimum solid material between two strap slots
+FOREFOOT_SHIFT = 0.08  # medial forefoot shift / forefoot width
+FLARE_ZONE = 15        # height of the flared rim zone
+SLOT_GAP_MIN = 10      # minimum solid material between two strap slots
+
+# OpenSCAD camera rotations (x, y, z in degrees) for the right side.
+# Rotation (90, 0, 0) looks from -Y, which is behind the heel.
+VIEWS = {"front": (90, 0, 180), "side": (90, 0, 90), "back": (90, 0, 0), "iso": (55, 0, 25)}
+IMAGE_ARGS = ["--render", "--imgsize=800,600", "--autocenter", "--viewall", "--colorscheme=Tomorrow"]
 
 
 def derived(p):
@@ -63,21 +108,45 @@ def derived(p):
     calf_width = p["calf_circumference"] / (
         math.pi / 2 * (3 * (1 + k) - math.sqrt((3 + k) * (1 + 3 * k))))
     heel_depth = p["heel_width"] * 1.1
+    ankle_z = 0.3 * p["foot_length"]
+    forefoot_depth = p["forefoot_width"] * 0.6
+    calf_z = p["shell_height"] - FLARE_ZONE
+    vd = p["vent_diameter"]
     return {
-        "ankle_z": 0.3 * p["foot_length"],
+        "ankle_z": ankle_z,
         "heel_depth": heel_depth,
         "ankle_depth": p["ankle_width"] * 0.85,
+        "forefoot_depth": forefoot_depth,
+        "forefoot_y": p["foot_length"] - heel_depth / 2 - forefoot_depth / 2,
+        "forefoot_shift": FOREFOOT_SHIFT * p["forefoot_width"],
         "calf_width": calf_width,
         "calf_depth": calf_width * k,
+        "calf_z": calf_z,
+        "lean": math.tan(math.radians(p["ankle_angle"])),
+        "plate_end": 0.75 * p["foot_length"] - heel_depth / 2,
         "slot_z_top": p["shell_height"] - 15 - p["strap_slot_width"] / 2,
-        "slot_z_bottom": 0.3 * p["foot_length"] + 20 + p["strap_slot_width"] / 2,
+        "slot_z_bottom": ankle_z + 20 + p["strap_slot_width"] / 2,
+        "vent_pitch_x": vd + 6,
+        "vent_z_lo": ankle_z + 25 + vd / 2,
+        "vent_z_hi": calf_z - 20 - vd / 2,
     }
+
+
+def leg_y(d, z):
+    """Y of the leg axis at height z. The leg pivots at the ankle."""
+    return d["lean"] * (z - d["ankle_z"]) if z > d["ankle_z"] else 0.0
+
+
+def leg_width_at(p, d, z):
+    """Inner leg width at height z between the ankle and the calf ring."""
+    f = (z - d["ankle_z"]) / (d["calf_z"] - d["ankle_z"])
+    return p["ankle_width"] + (d["calf_width"] - p["ankle_width"]) * f
 
 
 def validate(p):
     """Return a list of error strings. An empty list means the set is valid."""
     errors = []
-    for name in sorted(set(p) - set(RANGES)):
+    for name in sorted(set(p) - set(RANGES) - set(CHOICES)):
         errors.append(f"{name}: unknown parameter")
     for name, (lo, hi, is_int) in RANGES.items():
         if name not in p:
@@ -90,8 +159,13 @@ def validate(p):
             errors.append(f"{name}: must be a whole number ({v})")
         elif not lo <= v <= hi:
             errors.append(f"{name}: {v} is outside {lo}..{hi}")
+    for name, options in CHOICES.items():
+        if name not in p:
+            errors.append(f"{name}: missing")
+        elif p[name] not in options:
+            errors.append(f"{name}: must be one of {', '.join(options)} ({p[name]!r})")
     if errors:
-        return errors  # cross checks need valid numbers
+        return errors  # cross checks need valid values
 
     d = derived(p)
     if p["heel_width"] > p["forefoot_width"]:
@@ -111,28 +185,130 @@ def validate(p):
         pitch = (d["slot_z_top"] - d["slot_z_bottom"]) / (n - 1)
         if pitch < p["strap_slot_width"] + SLOT_GAP_MIN:
             errors.append(f"strap slots overlap: pitch {pitch:.1f} < slot width + {SLOT_GAP_MIN}")
+    if p["edge_radius"] > d["ankle_z"] - p["trimline_height"] - 5:
+        errors.append("edge_radius does not fit between the trimline and the ankle")
+    three_q = p["foot_plate"] == "three_quarter"
+    plate_y = d["plate_end"] if three_q else p["foot_length"] - d["heel_depth"] / 2
+    if three_q and d["plate_end"] < d["heel_depth"] / 2 + 10:
+        errors.append("three_quarter foot plate is too short to hold the heel")
+    if leg_y(d, p["shell_height"]) > plate_y - 10:
+        errors.append("ankle_angle leans the leg past the end of the foot plate")
+    rows, cols, vd = p["vent_rows"], p["vent_cols"], p["vent_diameter"]
+    if rows >= 1 and cols >= 1:
+        lo, hi = d["vent_z_lo"], d["vent_z_hi"]
+        if hi < lo:
+            errors.append("ventilation holes do not fit between the ankle and the rim")
+        elif rows >= 2 and (hi - lo) / (rows - 1) < vd + 5:
+            errors.append(f"ventilation rows overlap: pitch {(hi - lo) / (rows - 1):.1f} < diameter + 5")
+        half_span = (cols - 1) / 2 * d["vent_pitch_x"] + vd / 2
+        if half_span > 0.3 * leg_width_at(p, d, lo):
+            errors.append("ventilation pattern is too wide for the posterior leaf")
     return errors
+
+
+def _ellipse(cx, cy, a, b, n=720):
+    return [(cx + a * math.cos(2 * math.pi * i / n), cy + b * math.sin(2 * math.pi * i / n))
+            for i in range(n)]
+
+
+def _cross(o, a, b):
+    return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+
+def _convex_hull(pts):
+    """Monotone chain convex hull, counter-clockwise."""
+    pts = sorted(set(pts))
+
+    def half(seq):
+        h = []
+        for pt in seq:
+            while len(h) >= 2 and _cross(h[-2], h[-1], pt) <= 0:
+                h.pop()
+            h.append(pt)
+        return h[:-1]
+    return half(pts) + half(list(reversed(pts)))
+
+
+def _clip_below(poly, y_max):
+    """Clip a convex polygon to y <= y_max."""
+    out = []
+    for i, a in enumerate(poly):
+        b = poly[(i + 1) % len(poly)]
+        if a[1] <= y_max:
+            out.append(a)
+        if (a[1] - y_max) * (b[1] - y_max) < 0:
+            t = (y_max - a[1]) / (b[1] - a[1])
+            out.append((a[0] + t * (b[0] - a[0]), y_max))
+    return out
+
+
+def plate_x_range(p, d):
+    """X range of the sole plate (right side), after the three-quarter cut."""
+    w = p["wall_thickness"]
+    pts = _ellipse(0, 0, p["heel_width"] / 2 + w, d["heel_depth"] / 2 + w) + \
+        _ellipse(-d["forefoot_shift"], d["forefoot_y"],
+                 p["forefoot_width"] / 2 + w, d["forefoot_depth"] / 2 + w)
+    if p["foot_plate"] == "three_quarter":
+        pts = _clip_below(_convex_hull(pts), d["plate_end"])
+    xs = [x for x, _ in pts]
+    return min(xs), max(xs)
 
 
 def expected_bbox(p):
     """Return ((xmin, ymin, zmin), (xmax, ymax, zmax)) for the shell."""
     d = derived(p)
-    w = p["wall_thickness"]
-    half_x = max(d["calf_width"], p["ankle_width"], p["heel_width"], p["forefoot_width"]) / 2 + w
-    y_min = -max(d["heel_depth"], d["ankle_depth"], d["calf_depth"]) / 2 - w
-    y_max = p["foot_length"] - d["heel_depth"] / 2 + w
-    return (-half_x, y_min, -w), (half_x, y_max, p["shell_height"])
+    w, h, flare = p["wall_thickness"], p["shell_height"], p["rim_flare"]
+    plate_lo, plate_hi = plate_x_range(p, d)
+    leg_half = max(d["calf_width"] + 2 * flare, p["ankle_width"], p["heel_width"]) / 2 + w
+    x_lo, x_hi = min(-leg_half, plate_lo), max(leg_half, plate_hi)
+    if p["side"] == "left":
+        x_lo, x_hi = -x_hi, -x_lo
+    rings = ((0.0, d["heel_depth"]), (0.0, d["ankle_depth"]),
+             (leg_y(d, d["calf_z"]), d["calf_depth"]),
+             (leg_y(d, h), d["calf_depth"] + 2 * flare))
+    y_min = min(c - depth / 2 for c, depth in rings) - w
+    if p["foot_plate"] == "three_quarter":
+        y_plate = d["plate_end"]
+    else:
+        y_plate = p["foot_length"] - d["heel_depth"] / 2 + w
+    y_max = max(y_plate, leg_y(d, h))
+    return (x_lo, y_min, -w), (x_hi, y_max, h)
 
 
-def write_presets(path=PRESET_FILE):
-    """Validate all presets and write them as an OpenSCAD customizer file."""
-    for name, p in PRESETS.items():
+def sweep_sets():
+    """Return {name: params} for the sweep gallery. The base set comes first."""
+    base = PRESETS[SWEEP_BASE]
+    sets = {"SWEEP-base": dict(base)}
+    for name, values in SWEEP:
+        for v in values:
+            label = str(v).replace("-", "m")
+            sets[f"SWEEP-{name}-{label}"] = dict(base, **{name: v})
+    return sets
+
+
+def sweep_caption(p):
+    """Describe how a sweep set differs from the base preset."""
+    base = PRESETS[SWEEP_BASE]
+    diff = [f"{k} = {p[k]}" for k in p if p[k] != base[k]]
+    return ", ".join(diff) if diff else f"base ({SWEEP_BASE})"
+
+
+def _scad_value(v):
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    return str(v)
+
+
+def write_presets(path=PRESET_FILE, presets=None):
+    """Validate all sets and write them as an OpenSCAD customizer file."""
+    presets = PRESETS if presets is None else presets
+    for name, p in presets.items():
         errs = validate(p)
         if errs:
             raise ValueError(f"preset {name} is invalid: {errs}")
     data = {
         "fileFormatVersion": "1",
-        "parameterSets": {n: {k: str(v) for k, v in p.items()} for n, p in PRESETS.items()},
+        "parameterSets": {n: {k: _scad_value(v) for k, v in p.items()} for n, p in presets.items()},
     }
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
@@ -157,28 +333,52 @@ def find_openscad():
     return None
 
 
-def read_stl(path):
-    """Return (triangle_count, (min_xyz, max_xyz)) for an ASCII or binary STL."""
+def read_triangles(path):
+    """Return a list of triangles (three xyz tuples each) from an ASCII or binary STL."""
     data = Path(path).read_bytes()
-    verts = []
     if len(data) >= 84:
         count = struct.unpack_from("<I", data, 80)[0]
         if 84 + count * 50 == len(data):  # binary STL
+            tris = []
             for i in range(count):
                 vals = struct.unpack_from("<12f", data, 84 + i * 50)
-                verts.extend((vals[3:6], vals[6:9], vals[9:12]))
-            return count, _bounds(verts)
+                tris.append((vals[3:6], vals[6:9], vals[9:12]))
+            return tris
+    verts = []
     for line in data.decode("ascii", errors="replace").splitlines():
         parts = line.split()
         if parts[:1] == ["vertex"]:
             verts.append(tuple(float(x) for x in parts[1:4]))
-    return len(verts) // 3, _bounds(verts)
+    return [tuple(verts[i:i + 3]) for i in range(0, len(verts) - 2, 3)]
+
+
+def read_stl(path):
+    """Return (triangle_count, (min_xyz, max_xyz)) for an ASCII or binary STL."""
+    tris = read_triangles(path)
+    return len(tris), _bounds([v for t in tris for v in t])
 
 
 def _bounds(verts):
     if not verts:
         return None
     return tuple(min(v[i] for v in verts) for i in range(3)), tuple(max(v[i] for v in verts) for i in range(3))
+
+
+def stl_volume(tris):
+    """Volume in mm3 of a closed mesh (sum of signed tetrahedra from the origin)."""
+    total = 0.0
+    for a, b, c in tris:
+        total += (a[0] * (b[1] * c[2] - b[2] * c[1])
+                  - a[1] * (b[0] * c[2] - b[2] * c[0])
+                  + a[2] * (b[0] * c[1] - b[1] * c[0]))
+    return abs(total) / 6.0
+
+
+def mass_report(path, density):
+    """Return (triangles, volume in cm3, mass in g) for an STL and a density in g/cm3."""
+    tris = read_triangles(path)
+    cm3 = stl_volume(tris) / 1000.0
+    return len(tris), cm3, cm3 * density
 
 
 def check_stl(path, p, tol=1.5):
@@ -206,45 +406,151 @@ def check_png(path):
     return []
 
 
-def render_all(exe):
-    """Render STL and PNG for every preset. Return True when all checks pass."""
+def view_rotation(view, side="right"):
+    """Camera rotation for a view. The side view always shows the lateral face."""
+    rx, ry, rz = VIEWS[view]
+    if view == "side" and side == "left":
+        rz = 270
+    return rx, ry, rz
+
+
+def stl_command(exe, preset_file, name, stl):
+    return [exe, "-p", str(preset_file), "-P", name, "-o", str(stl), str(SCAD)]
+
+
+def png_command(exe, stl, png, view=None, side="right"):
+    """Command that renders a PNG of an STL file. view=None keeps the default camera."""
+    cmd = [exe] + IMAGE_ARGS
+    if view is not None:
+        rx, ry, rz = view_rotation(view, side)
+        cmd += [f"--camera=0,0,0,{rx},{ry},{rz},500",
+                "--projection=" + ("p" if view == "iso" else "o")]
+    return cmd + ["-D", f'stl_file="{Path(stl).resolve().as_posix()}"', "-o", str(png), str(VIEW_SCAD)]
+
+
+def _run(cmd, out):
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0 or not Path(out).exists():
+        print(f"  OpenSCAD failed for {Path(out).name}:\n{r.stderr[-800:]}")
+        return False
+    return True
+
+
+def _render_set(exe, preset_file, name, p, out_dir, views, material, density):
+    """Render one parameter set. Return (problems, mass in g or None)."""
+    stl = out_dir / f"{name}.stl"
+    _run(stl_command(exe, preset_file, name, stl), stl)
+    if not stl.exists():
+        print(f"  {name}: no STL")
+        return ["no STL"], None
+    problems = check_stl(stl, p)
+    for view in views:
+        png = out_dir / (f"{name}.png" if view is None else f"{name}_{view}.png")
+        _run(png_command(exe, stl, png, view, p["side"]), png)
+        problems += check_png(png) if png.exists() else [f"no {png.name}"]
+    tris, cm3, grams = mass_report(stl, density)
+    if cm3 <= 0:
+        problems.append("STL volume is zero")
+    print(f"  {name}: {tris} triangles, " + ("checks OK" if not problems else "; ".join(problems)))
+    print(f"    volume {cm3:.1f} cm3, mass {grams:.0f} g ({material}, {density:.2f} g/cm3)")
+    return problems, grams
+
+
+def render_all(exe, material="PP", density=MATERIALS["PP"]):
+    """Render STL and five PNG views for every preset. Return True when all checks pass."""
     OUT_DIR.mkdir(exist_ok=True)
     ok = True
     for name, p in PRESETS.items():
-        stl, png = OUT_DIR / f"{name}.stl", OUT_DIR / f"{name}.png"
-        base = [exe, "-p", str(PRESET_FILE), "-P", name]
-        for out, extra in ((stl, []), (png, ["--render", "--imgsize=800,600", "--autocenter",
-                                             "--viewall", "--colorscheme=Tomorrow"])):
-            r = subprocess.run(base + extra + ["-o", str(out), str(SCAD)],
-                               capture_output=True, text=True)
-            if r.returncode != 0 or not out.exists():
-                print(f"  {name}: OpenSCAD failed for {out.name}:\n{r.stderr[-800:]}")
-                ok = False
-        problems = (check_stl(stl, p) if stl.exists() else ["no STL"]) + \
-                   (check_png(png) if png.exists() else ["no PNG"])
-        if problems:
-            ok = False
-        tris = read_stl(stl)[0] if stl.exists() else 0
-        print(f"  {name}: {tris} triangles, " + ("checks OK" if not problems else "; ".join(problems)))
+        problems, _ = _render_set(exe, PRESET_FILE, name, p, OUT_DIR,
+                                  [None] + list(VIEWS), material, density)
+        ok = ok and not problems
     return ok
 
 
-def main():
+def write_gallery(entries, path, material, density):
+    """Write an HTML gallery. entries: dicts with name, caption, png, mass_g, problems."""
+    cards = []
+    for e in entries:
+        mass = "n/a" if e["mass_g"] is None else f"{e['mass_g']:.0f} g"
+        status = "checks OK" if not e["problems"] else "; ".join(e["problems"])
+        cards.append(
+            f'<figure><img src="{html.escape(e["png"])}" alt="{html.escape(e["name"])}">'
+            f'<figcaption><b>{html.escape(e["name"])}</b><br>{html.escape(e["caption"])}<br>'
+            f'mass {html.escape(mass)} ({html.escape(material)}, {density:.2f} g/cm3), '
+            f'{html.escape(status)}</figcaption></figure>')
+    page = (
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>AFO parameter sweep</title>"
+        "<style>body{font-family:sans-serif;margin:16px}"
+        "main{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}"
+        "figure{margin:0;border:1px solid #ccc;padding:6px}img{width:100%}</style></head><body>"
+        "<h1>AFO parameter sweep</h1>"
+        "<p><b>Demonstration only. Not a medical device. Not for patient use.</b> "
+        f"Each image changes one parameter of the synthetic {SWEEP_BASE} preset.</p>"
+        "<main>" + "".join(cards) + "</main></body></html>\n")
+    path.write_text(page, encoding="utf-8")
+    return path
+
+
+def render_sweep(exe, material="PP", density=MATERIALS["PP"]):
+    """Render the sweep sets (STL and iso PNG) and write gallery.html. Return True when all pass."""
+    sweep_dir = OUT_DIR / "sweep"
+    sweep_dir.mkdir(parents=True, exist_ok=True)
+    entries = []
+    for name, p in sweep_sets().items():
+        problems, grams = _render_set(exe, SWEEP_FILE, name, p, sweep_dir, ["iso"], material, density)
+        entries.append({"name": name, "caption": sweep_caption(p), "png": f"{name}_iso.png",
+                        "mass_g": grams, "problems": problems})
+    gallery = write_gallery(entries, sweep_dir / "gallery.html", material, density)
+    print(f"Wrote {gallery.relative_to(HERE).as_posix()} ({len(entries)} images)")
+    return all(not e["problems"] for e in entries)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Demo AFO shell generator (not a medical device).")
+    ap.add_argument("--material", choices=sorted(MATERIALS), default="PP",
+                    help="material for the mass estimate (default PP)")
+    ap.add_argument("--density", type=float, help="density in g/cm3; overrides --material")
+    ap.add_argument("--sweep", action="store_true", help="also render the parameter sweep gallery")
+    ap.add_argument("--mass", metavar="STL", help="print volume and mass of one STL file, then stop")
+    args = ap.parse_args(argv)
+    if args.density is not None:
+        if not (math.isfinite(args.density) and args.density > 0):
+            ap.error("--density must be a positive number")
+        material, density = "custom", args.density
+    else:
+        material, density = args.material, MATERIALS[args.material]
+
     print("Demo AFO shell generator. DEMONSTRATION ONLY - not a medical device, not for patient use.")
-    print(f"Wrote {write_presets().relative_to(HERE)} ({len(PRESETS)} synthetic presets, all valid)")
+    if args.mass:
+        if not Path(args.mass).is_file():
+            print(f"No such file: {args.mass}")
+            return 2
+        tris, cm3, grams = mass_report(args.mass, density)
+        print(f"{args.mass}: {tris} triangles, volume {cm3:.1f} cm3, "
+              f"mass {grams:.0f} g ({material}, {density:.2f} g/cm3)")
+        return 0
+
+    print(f"Wrote {write_presets().relative_to(HERE).as_posix()} ({len(PRESETS)} synthetic presets, all valid)")
     for name, p in PRESETS.items():
         d = derived(p)
         lo, hi = expected_bbox(p)
         size = " x ".join(f"{hi[i] - lo[i]:.0f}" for i in range(3))
         print(f"  {name}: calf width {d['calf_width']:.1f} mm, ankle z {d['ankle_z']:.0f} mm, "
               f"expected envelope {size} mm")
+    if args.sweep:
+        sets = sweep_sets()
+        path = write_presets(SWEEP_FILE, sets)
+        print(f"Wrote {path.relative_to(HERE).as_posix()} ({len(sets)} sweep sets around {SWEEP_BASE}, all valid)")
     exe = find_openscad()
     if exe is None:
         print("OpenSCAD was not found on this computer. No PNG or STL was rendered.")
         print("Install OpenSCAD or set the OPENSCAD variable to its path, then run this again.")
         return 0
     print(f"Rendering with {exe}")
-    return 0 if render_all(exe) else 1
+    ok = render_all(exe, material, density)
+    if args.sweep:
+        ok = render_sweep(exe, material, density) and ok
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":
