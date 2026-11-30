@@ -1,5 +1,7 @@
 # Parametric orthosis demo
 
+[![ci](https://github.com/andrew-myers-collab/parametric-orthosis-demo/actions/workflows/ci.yml/badge.svg)](https://github.com/andrew-myers-collab/parametric-orthosis-demo/actions/workflows/ci.yml)
+
 > **Demonstration only. This is not a medical device. Do not use it for patient care, fitting or fabrication.**
 > The geometry is a teaching simplification built from general public knowledge. It has no clinical validation.
 
@@ -23,21 +25,29 @@ If OpenSCAD is not on the PATH, set `OPENSCAD` to its full path.
 
 ## Sample output
 
-Real output from `py -3 afo.py` on a machine without OpenSCAD:
+Real renders from the GitHub Actions run (OpenSCAD on Linux), one for each synthetic preset:
+
+| DEMO-S | DEMO-M | DEMO-L |
+|---|---|---|
+| ![DEMO-S render](docs/DEMO-S.png) | ![DEMO-M render](docs/DEMO-M.png) | ![DEMO-L render](docs/DEMO-L.png) |
+
+Real output of `python afo.py` from the same run:
 
 ```
 Demo AFO shell generator. DEMONSTRATION ONLY - not a medical device, not for patient use.
-Wrote presets\afo_presets.json (3 synthetic presets, all valid)
+Wrote presets/afo_presets.json (3 synthetic presets, all valid)
   DEMO-S: calf width 75.6 mm, ankle z 51 mm, expected envelope 82 x 183 x 203 mm
   DEMO-M: calf width 116.8 mm, ankle z 72 mm, expected envelope 124 x 263 x 324 mm
   DEMO-L: calf width 140.9 mm, ankle z 87 mm, expected envelope 150 x 318 x 394 mm
-OpenSCAD was not found on this computer. No PNG or STL was rendered.
-Install OpenSCAD or set the OPENSCAD variable to its path, then run this again.
+Rendering with /usr/bin/openscad
+  DEMO-S: 1502 triangles, checks OK
+  DEMO-M: 1550 triangles, checks OK
+  DEMO-L: 1642 triangles, checks OK
 ```
 
-When OpenSCAD is present, the script writes `out/<preset>.stl` and `out/<preset>.png`, then checks that
-each STL has triangles and a bounding box within 1.5 mm of the expected envelope, and that each PNG is a
-real PNG file.
+The script writes `out/<preset>.stl` and `out/<preset>.png`, then checks that each STL has triangles and a
+bounding box within 1.5 mm of the expected envelope, and that each PNG is a real PNG file. Without OpenSCAD
+the script validates the parameters, writes the presets, and says that nothing was rendered.
 
 ## Parameters (mm)
 
@@ -75,8 +85,8 @@ taller than ankle + 50, wall not more than a quarter of the heel width, strap sl
 - Not a medical device. No clinical, mechanical or material validation of any kind.
 - Shapes are ellipses, not scanned anatomy. No ankle angle, no flare, no edge rounding, no medial/lateral
   difference.
-- On the build machine OpenSCAD was not installed, so the `.scad` file and the render check have not
-  been run against real OpenSCAD output. The STL and PNG checks are unit-tested on synthetic files only.
+- The model is compiled and rendered only in the GitHub Actions workflow, with the OpenSCAD version that
+  Ubuntu packages. Other OpenSCAD versions are not tested.
 
 ## Data
 
@@ -89,6 +99,8 @@ measurements of any person.
 - `afo.py` - validation, preset writer, OpenSCAD finder, render and output checks
 - `presets/afo_presets.json` - generated Customizer parameter sets
 - `tests/test_afo.py` - unit tests
+- `docs/` - render images from the workflow
+- `.github/workflows/ci.yml` - tests and renders on each push
 
 ## License
 
