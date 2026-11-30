@@ -29,22 +29,19 @@ If OpenSCAD is not on the PATH, set `OPENSCAD` to its full path.
 
 ## Sample output
 
-**Renders: pending CI.** The model changed in this feature round (ankle angle, mirror, flare, rounded
-corners, vents, foot plate option). New images come from the next GitHub Actions run, in the `renders`
-artifact. Until they are copied into `docs/`, each cell below is a placeholder.
+Real renders from the GitHub Actions run (OpenSCAD 2021.01 on Ubuntu). Each image is zoomed to fit its
+own part, so the images do not share one scale. Front looks from the toes (+Y), back from behind the heel,
+side from the lateral face, and iso from behind and above.
 
 | Preset | front | side (lateral) | back | iso |
 |---|---|---|---|---|
-| DEMO-S (left, 3/4 plate) | pending CI | pending CI | pending CI | pending CI |
-| DEMO-M (right, full plate) | pending CI | pending CI | pending CI | pending CI |
-| DEMO-L (right, 5 deg dorsiflexion) | pending CI | pending CI | pending CI | pending CI |
+| DEMO-S (left, 3/4 plate) | ![DEMO-S front](docs/DEMO-S_front.png) | ![DEMO-S side](docs/DEMO-S_side.png) | ![DEMO-S back](docs/DEMO-S_back.png) | ![DEMO-S iso](docs/DEMO-S_iso.png) |
+| DEMO-M (right, full plate) | ![DEMO-M front](docs/DEMO-M_front.png) | ![DEMO-M side](docs/DEMO-M_side.png) | ![DEMO-M back](docs/DEMO-M_back.png) | ![DEMO-M iso](docs/DEMO-M_iso.png) |
+| DEMO-L (right, 5 deg dorsiflexion) | ![DEMO-L front](docs/DEMO-L_front.png) | ![DEMO-L side](docs/DEMO-L_side.png) | ![DEMO-L back](docs/DEMO-L_back.png) | ![DEMO-L iso](docs/DEMO-L_iso.png) |
 
-The images below are real renders of the **previous** model version (before this feature round). They do
-not show the new features.
-
-| DEMO-S | DEMO-M | DEMO-L |
-|---|---|---|
-| ![DEMO-S render, previous version](docs/DEMO-S.png) | ![DEMO-M render, previous version](docs/DEMO-M.png) | ![DEMO-L render, previous version](docs/DEMO-L.png) |
+In the side views the toes point right for the right shells and left for the left shell (DEMO-S), because
+the camera always looks at the lateral face. The DEMO-L side view shows the leaf and strap slots leaning
+forward by 5 degrees.
 
 Real output of `py -3 afo.py --sweep` on a computer without OpenSCAD:
 
@@ -59,16 +56,38 @@ OpenSCAD was not found on this computer. No PNG or STL was rendered.
 Install OpenSCAD or set the OPENSCAD variable to its path, then run this again.
 ```
 
-With OpenSCAD, the script continues as below. The format is real; the numbers are **pending CI**:
+With OpenSCAD, the script continues. Real output of `python afo.py --sweep` and
+`python afo.py --mass out/DEMO-M.stl --material PETG` from the GitHub Actions run:
 
 ```
 Rendering with /usr/bin/openscad
-  DEMO-S: <n> triangles, checks OK
-    volume <v> cm3, mass <m> g (PP, 0.90 g/cm3)
-  ...
-  SWEEP-side-left: <n> triangles, checks OK
-    volume <v> cm3, mass <m> g (PP, 0.90 g/cm3)
+  DEMO-S: 1936 triangles, checks OK
+    volume 88.5 cm3, mass 80 g (PP, 0.90 g/cm3)
+  DEMO-M: 3024 triangles, checks OK
+    volume 262.8 cm3, mass 237 g (PP, 0.90 g/cm3)
+  DEMO-L: 3568 triangles, checks OK
+    volume 503.4 cm3, mass 453 g (PP, 0.90 g/cm3)
+  SWEEP-base: 3024 triangles, checks OK
+    volume 262.8 cm3, mass 237 g (PP, 0.90 g/cm3)
+  SWEEP-ankle_angle-m10: 3088 triangles, checks OK
+    volume 262.8 cm3, mass 237 g (PP, 0.90 g/cm3)
+  SWEEP-ankle_angle-10: 3120 triangles, checks OK
+    volume 262.8 cm3, mass 237 g (PP, 0.90 g/cm3)
+  SWEEP-rim_flare-0: 2876 triangles, checks OK
+    volume 262.5 cm3, mass 236 g (PP, 0.90 g/cm3)
+  SWEEP-rim_flare-8: 3024 triangles, checks OK
+    volume 263.2 cm3, mass 237 g (PP, 0.90 g/cm3)
+  SWEEP-vent_rows-0: 2208 triangles, checks OK
+    volume 263.9 cm3, mass 237 g (PP, 0.90 g/cm3)
+  SWEEP-vent_rows-4: 3296 triangles, checks OK
+    volume 262.5 cm3, mass 236 g (PP, 0.90 g/cm3)
+  SWEEP-foot_plate-three_quarter: 2736 triangles, checks OK
+    volume 224.4 cm3, mass 202 g (PP, 0.90 g/cm3)
+  SWEEP-side-left: 3024 triangles, checks OK
+    volume 262.8 cm3, mass 237 g (PP, 0.90 g/cm3)
 Wrote out/sweep/gallery.html (9 images)
+Demo AFO shell generator. DEMONSTRATION ONLY - not a medical device, not for patient use.
+out/DEMO-M.stl: 3024 triangles, volume 262.8 cm3, mass 334 g (PETG, 1.27 g/cm3)
 ```
 
 For each preset the script writes `out/<preset>.stl`, `out/<preset>.png` (default camera, as before) and
@@ -131,17 +150,39 @@ default `full` keeps the old full-length plate.
 
 ### Standard views
 Each preset gets front, side (lateral), back and isometric PNGs. The images are made from the rendered STL
-through `stl_view.scad`, so the model is rendered only once per preset.
+through `stl_view.scad`, so the model is rendered only once per preset. The iso camera (55, 0, 25) is the
+OpenSCAD default view, so `out/<preset>.png` and `out/<preset>_iso.png` are the same image.
 
 ### Volume and mass estimate
 The script sums signed tetrahedra over the STL triangles to get the volume, then multiplies by a density.
 `--material` picks PP (0.90), PA12 (1.01), PLA (1.24) or PETG (1.27 g/cm3), typical handbook values;
-`--density` sets any other value. `--mass FILE.stl` works on any closed STL. Results: **pending CI**.
+`--density` sets any other value. `--mass FILE.stl` works on any closed STL.
+
+Real results from the GitHub Actions run, in PP (0.90 g/cm3): DEMO-S 88.5 cm3 / 80 g, DEMO-M
+262.8 cm3 / 237 g, DEMO-L 503.4 cm3 / 453 g. DEMO-M in PETG (1.27 g/cm3): 334 g. The numbers agree with
+the geometry. The ankle angle is a shear, so it does not change the volume (262.8 cm3 at -10, 0 and +10).
+Removing the six 8 mm vent holes in a 3.5 mm wall adds 1.1 cm3 (263.9 vs 262.8). The three-quarter
+plate removes 38.4 cm3.
 
 ### Parameter sweep gallery
 `--sweep` writes `presets/sweep_presets.json` (DEMO-M plus eight sets that each change one value:
 ankle angle -10/+10, rim flare 0/8, vent rows 0/4, three-quarter plate, left side), renders an iso view of
-each, and writes `out/sweep/gallery.html` with the images and masses. Gallery: **pending CI**.
+each, and writes `out/sweep/gallery.html` with the images and masses.
+
+Real sweep results from the GitHub Actions run (PP, 0.90 g/cm3). The repository keeps four sweep images.
+The others are in the `renders` artifact, or are shown by a preset above.
+
+| Set | Change from DEMO-M | Volume | Mass | Image |
+|---|---|---|---|---|
+| SWEEP-base | none | 262.8 cm3 | 237 g | same as DEMO-M iso above |
+| SWEEP-ankle_angle-m10 | ankle_angle = -10 (calf leans back) | 262.8 cm3 | 237 g | ![ankle -10](docs/SWEEP-ankle_angle-m10_iso.png) |
+| SWEEP-ankle_angle-10 | ankle_angle = 10 (calf leans toward the toes) | 262.8 cm3 | 237 g | ![ankle +10](docs/SWEEP-ankle_angle-10_iso.png) |
+| SWEEP-rim_flare-0 | rim_flare = 0 | 262.5 cm3 | 236 g | in the artifact |
+| SWEEP-rim_flare-8 | rim_flare = 8 | 263.2 cm3 | 237 g | ![flare 8](docs/SWEEP-rim_flare-8_iso.png) |
+| SWEEP-vent_rows-0 | vent_rows = 0 (no vents) | 263.9 cm3 | 237 g | ![no vents](docs/SWEEP-vent_rows-0_iso.png) |
+| SWEEP-vent_rows-4 | vent_rows = 4 | 262.5 cm3 | 236 g | in the artifact |
+| SWEEP-foot_plate-three_quarter | foot_plate = three_quarter | 224.4 cm3 | 202 g | see DEMO-S above |
+| SWEEP-side-left | side = left | 262.8 cm3 | 237 g | see DEMO-S above |
 
 ## Design notes
 
@@ -168,8 +209,11 @@ each, and writes `out/sweep/gallery.html` with the images and masses. Gallery: *
 - Only the trimline corners and the slot ends are rounded. The rim and the cut edges stay sharp.
 - The mass estimate is volume x density only. It ignores print infill, wall settings and tolerances.
 - The model is compiled and rendered only in the GitHub Actions workflow, with the OpenSCAD version that
-  Ubuntu packages (2021.01). Other OpenSCAD versions are not tested. The new geometry and the camera view
-  directions are not yet confirmed by a real render: **pending CI**.
+  Ubuntu packages (2021.01). Other OpenSCAD versions are not tested.
+- Left and right differ only by a medial forefoot shift of 8 % of the forefoot width. The difference is
+  clear in the front, back and side views but hard to see in the iso view.
+- Each PNG is zoomed to fit its own part (`--viewall`), so images do not share one scale.
+- The three-quarter plate ends in a straight cut with no toe wall.
 
 ## Data
 
