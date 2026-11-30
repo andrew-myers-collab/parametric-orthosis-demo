@@ -1,0 +1,41 @@
+{
+  "fileFormatVersion": "1",
+  "parameterSets": {
+    "DEMO-S": {
+      "foot_length": "170",
+      "forefoot_width": "66",
+      "heel_width": "46",
+      "ankle_width": "48",
+      "calf_circumference": "220",
+      "shell_height": "200",
+      "wall_thickness": "3.0",
+      "trimline_height": "20",
+      "strap_slot_count": "1",
+      "strap_slot_width": "25"
+    },
+    "DEMO-M": {
+      "foot_length": "240",
+      "forefoot_width": "90",
+      "heel_width": "62",
+      "ankle_width": "66",
+      "calf_circumference": "340",
+      "shell_height": "320",
+      "wall_thickness": "3.5",
+      "trimline_height": "30",
+      "strap_slot_count": "2",
+      "strap_slot_width": "30"
+    },
+    "DEMO-L": {
+      "foot_length": "290",
+      "forefoot_width": "108",
+      "heel_width": "74",
+      "ankle_width": "80",
+      "calf_circumference": "410",
+      "shell_height": "390",
+      "wall_thickness": "4.5",
+      "trimline_height": "40",
+      "strap_slot_count": "3",
+      "strap_slot_width": "38"
+    }
+  }
+}
