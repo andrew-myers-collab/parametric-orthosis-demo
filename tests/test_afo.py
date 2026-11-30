@@ -72,7 +72,7 @@ class TestScadFile(unittest.TestCase):
 
     def test_parameters_and_ranges_match(self):
         for name, (lo, hi, _) in afo.RANGES.items():
-            m = re.search(rf"^{name}\s*=\s*([\d.]+);\s*//\s*\[([\d.]+):([\d.]+):([\d.]+)\]",
+            m = re.search(rf"^{name}\s*=\s*(-?[\d.]+);\s*//\s*\[(-?[\d.]+):([\d.]+):(-?[\d.]+)\]",
                           self.text, re.M)
             self.assertIsNotNone(m, name)
             self.assertEqual(float(m.group(2)), lo, name)
@@ -89,6 +89,35 @@ class TestScadFile(unittest.TestCase):
 
     def test_disclaimer(self):
         self.assertIn("Not a medical device", self.text)
+
+    def test_choice_parameters_match(self):
+        for name, options in afo.CHOICES.items():
+            m = re.search(rf'^{name}\s*=\s*"(\w+)";\s*//\s*\[([\w, ]+)\]', self.text, re.M)
+            self.assertIsNotNone(m, name)
+            self.assertEqual(m.group(1), afo.PRESETS["DEMO-M"][name], name)
+            self.assertEqual(tuple(s.strip() for s in m.group(2).split(",")), options, name)
+
+    def test_new_derived_formulas_in_step(self):
+        for snippet in ("forefoot_shift = 0.08 * forefoot_width", "flare_zone = 15",
+                        "calf_z = shell_height - flare_zone", "lean = tan(ankle_angle)",
+                        "plate_end = 0.75 * foot_length - heel_depth / 2",
+                        "vent_pitch_x = vent_diameter + 6",
+                        "vent_z_lo = ankle_z + 25 + vent_diameter / 2",
+                        "vent_z_hi = calf_z - 20 - vent_diameter / 2",
+                        "mirror([1, 0, 0])", "linear_extrude(height = big, center = true)"):
+            self.assertIn(snippet, self.text)
+        self.assertEqual(afo.FOREFOOT_SHIFT, 0.08)
+        self.assertEqual(afo.FLARE_ZONE, 15)
+
+    def test_no_features_after_2021_01(self):
+        # Keep the model inside the OpenSCAD 2021.01 language.
+        for word in ("roof(", "textmetrics", "fontmetrics", "object(", "is_object", "fill("):
+            self.assertNotIn(word, self.text)
+
+    def test_view_file(self):
+        text = afo.VIEW_SCAD.read_text(encoding="utf-8")
+        self.assertIn("import(stl_file)", text)
+        self.assertIn("Not a medical device", text)
 
 
 class TestFiles(unittest.TestCase):
