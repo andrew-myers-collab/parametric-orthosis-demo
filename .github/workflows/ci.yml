@@ -8,6 +8,10 @@ permissions:
 jobs:
   render:
     runs-on: ubuntu-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash  # bash -eo pipefail, so a failed render fails the step
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -18,13 +22,21 @@ jobs:
       - name: Install OpenSCAD
         run: sudo apt-get update && sudo apt-get install -y openscad xvfb
       - run: openscad --version
-      - name: Render every preset (STL and PNG)
-        run: xvfb-run -a python afo.py 2>&1 | tee render-log.txt
-      - name: Fail if nothing was rendered
+      - name: Render presets (STL, default PNG, front/side/back/iso) and the sweep gallery
+        run: xvfb-run -a python afo.py --sweep 2>&1 | tee render-log.txt
+      - name: Mass estimate in a second material
+        run: python afo.py --mass out/DEMO-M.stl --material PETG | tee -a render-log.txt
+      - name: Fail if anything is missing
         run: |
-          ls -la out
+          ls -la out out/sweep
           test "$(ls out/*.stl | wc -l)" -ge 3
-          test "$(ls out/*.png | wc -l)" -ge 3
+          test "$(ls out/*.png | wc -l)" -ge 15
+          for p in DEMO-S DEMO-M DEMO-L; do
+            for v in front side back iso; do test -s "out/${p}_${v}.png"; done
+          done
+          test "$(ls out/sweep/*.stl | wc -l)" -ge 9
+          test "$(ls out/sweep/*.png | wc -l)" -ge 9
+          test -s out/sweep/gallery.html
       - uses: actions/upload-artifact@v4
         if: always()
         with:
