@@ -9,7 +9,7 @@
 
 Custom ankle-foot orthoses (AFOs) are shaped from a few body measurements. This project shows, in a small
 and readable form, how such a shell can be described with parameters: a parametric OpenSCAD model turns
-sixteen numbers and two choices into a posterior-leaf style shell, and a standard-library Python script
+sixteen numbers (plus two optional ones) and two choices into a posterior-leaf style shell, and a standard-library Python script
 checks that each set is in range and consistent before anything is rendered. The script also renders four
 standard views, estimates the part mass from the STL, and builds a parameter sweep gallery.
 
@@ -19,6 +19,8 @@ standard views, estimates the part mass from the STL, and builds a parameter swe
 py -3 afo.py                              # validate, write presets, render if OpenSCAD is present
 py -3 afo.py --sweep                      # same, plus the parameter sweep gallery
 py -3 afo.py --mass out/DEMO-M.stl --material PETG   # volume and mass of a rendered STL
+py -3 afo.py --mass out/DEMO-M.stl --material PETG --infill 20   # plus a rough printed mass
+py -3 afo.py --sweep --common-scale       # all images at one camera distance (one scale)
 py -3 -m unittest discover -s tests -v    # run the tests
 ```
 
@@ -117,12 +119,18 @@ OpenSCAD the script validates the parameters, writes the presets, and says that 
 | vent_rows | 0-4 | rows of ventilation holes in the posterior leaf |
 | vent_cols | 0-4 | columns of ventilation holes |
 | vent_diameter | 4-12 mm | ventilation hole diameter |
+| plate_end_wall | 0-10 mm, default 0 | toe wall height at the end of a three_quarter plate; 0 = no wall |
+| rim_round | 0-3 mm, default 0 | chamfer of the outer rim top edge; 0 = sharp rim |
+
+`plate_end_wall` and `rim_round` are optional. A set that leaves them out gets the default 0, which gives
+the old shape, so the DEMO-S/M/L and sweep preset files do not change.
 
 Cross checks: heel not wider than forefoot, calf wider than ankle + 10, trimline below the ankle, shell
 taller than ankle + 50, wall not more than a quarter of the heel width, strap slots fit and do not overlap,
 edge radius fits below the ankle, the leaning leg stays 10 mm behind the plate end, a three-quarter plate
-still holds the heel, vent rows fit and do not overlap, and the vent pattern stays in the middle 60 % of
-the leaf width.
+still holds the heel, vent rows fit and do not overlap, the vent pattern stays in the middle 60 % of
+the leaf width, the toe wall is lower than the trimline, and the rim chamfer is less than the wall
+thickness.
 
 ## Features
 
@@ -184,6 +192,35 @@ The others are in the `renders` artifact, or are shown by a preset above.
 | SWEEP-foot_plate-three_quarter | foot_plate = three_quarter | 224.4 cm3 | 202 g | see DEMO-S above |
 | SWEEP-side-left | side = left | 262.8 cm3 | 237 g | see DEMO-S above |
 
+### Common image scale
+`--common-scale` renders every image with one fixed camera distance in place of `--viewall`, so a
+larger shell looks larger. `common_camera()` takes the expected bounding boxes of all sets in the run
+(presets, plus the sweep sets with `--sweep`) and returns 2.2 x the largest box diagonal, rounded to a
+whole mm and at least 100 mm. For the three presets this is 1144 mm (set by DEMO-L). Without the flag
+the image commands are the same as before. The look of the PNGs is verified only in GitHub Actions.
+
+### Infill-aware mass estimate
+`--infill PCT` (0 to 100, default 100) and `--shell-fraction F` (0 to 1, default 0.5) add a second mass
+line to `--mass`: `mass = density x volume x (F + (1 - F) x PCT / 100)`. `F` is the share of the volume
+that the printer lays down solid as walls and skins. This is a rough planning number, not a slicer
+result. At the default 100 % the output is the old single line. Example from the published DEMO-M
+volume: 262.8 cm3 in PETG at 20 % infill gives 1.27 x 262.8 x 0.6 = 200 g, against 334 g solid.
+
+### Toe wall for the three-quarter plate
+`plate_end_wall` adds a wall of this height across the end of a `three_quarter` plate. It is one `cube`
+(one wall thickness deep in Y), cut to the plate outline, so it stays inside the old bounding box. It
+must be lower than `trimline_height`. It has no effect on a `full` plate. The render is verified only
+in GitHub Actions: the workflow renders DEMO-S with `plate_end_wall = 8`, checks the bounding box, and
+checks that the volume grows.
+
+### Rounded rim edge (simple chamfer)
+`rim_round` chamfers the outer top edge of the calf rim. The rim hull gets one extra thin disk: the
+full-size disk sits `rim_round` mm below the top, and the top disk is `rim_round` mm smaller on each
+side. The inner surface does not change. The width of the bounding box does not change. With a leg lean,
+the back of the box moves by `tan(angle) x rim_round` at most, and `expected_bbox` includes this. The
+render is verified only in GitHub Actions: the workflow renders DEMO-M with `rim_round = 2`, checks the
+bounding box, and checks that the volume gets smaller.
+
 ## Design notes
 
 - The leg is three chained hulls of thin elliptical disks: heel, ankle, calf, rim. Chained hulls keep the
@@ -206,14 +243,18 @@ The others are in the `renders` artifact, or are shown by a preset above.
 
 - Not a medical device. No clinical, mechanical or material validation of any kind.
 - Shapes are ellipses, not scanned anatomy. The ankle angle is a simple shear, not a joint model.
-- Only the trimline corners and the slot ends are rounded. The rim and the cut edges stay sharp.
-- The mass estimate is volume x density only. It ignores print infill, wall settings and tolerances.
+- Only the trimline corners and the slot ends are rounded. The rim gets an optional flat chamfer
+  (`rim_round`), not a true round. The cut edges stay sharp.
+- The mass estimate is volume x density. The infill option is a simple two-part blend (solid shell share
+  plus filled core). It ignores slicer settings, top and bottom layers, supports and tolerances.
 - The model is compiled and rendered only in the GitHub Actions workflow, with the OpenSCAD version that
   Ubuntu packages (2021.01). Other OpenSCAD versions are not tested.
 - Left and right differ only by a medial forefoot shift of 8 % of the forefoot width. The difference is
   clear in the front, back and side views but hard to see in the iso view.
-- Each PNG is zoomed to fit its own part (`--viewall`), so images do not share one scale.
-- The three-quarter plate ends in a straight cut with no toe wall.
+- By default each PNG is zoomed to fit its own part (`--viewall`), so images do not share one scale.
+  Use `--common-scale` for one scale. The images in this README use the default.
+- The three-quarter plate ends in a straight cut. The optional toe wall (`plate_end_wall`) is a flat
+  block with square edges.
 
 ## Data
 
@@ -227,7 +268,7 @@ numbers, not measurements of any person.
 - `afo.py` - validation, preset writer, OpenSCAD finder, renders, checks, mass estimate, sweep gallery
 - `presets/afo_presets.json` - generated Customizer parameter sets
 - `presets/sweep_presets.json` - generated sweep parameter sets
-- `tests/test_afo.py`, `tests/test_features.py` - unit tests
+- `tests/test_afo.py`, `tests/test_features.py`, `tests/test_round1.py` - unit tests
 - `docs/` - render images from the workflow
 - `.github/workflows/ci.yml` - tests, renders, mass estimate and gallery on each push
 

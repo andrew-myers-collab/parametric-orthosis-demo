@@ -26,6 +26,25 @@ jobs:
         run: xvfb-run -a python afo.py --sweep 2>&1 | tee render-log.txt
       - name: Mass estimate in a second material
         run: python afo.py --mass out/DEMO-M.stl --material PETG | tee -a render-log.txt
+      - name: Infill-aware mass estimate
+        run: python afo.py --mass out/DEMO-M.stl --material PETG --infill 20 | tee -a render-log.txt
+      - name: Render the toe wall and rim rounding options and check them
+        run: |
+          openscad -p presets/afo_presets.json -P DEMO-S -D plate_end_wall=8 -o out/check-toe-wall.stl afo_shell.scad
+          openscad -p presets/afo_presets.json -P DEMO-M -D rim_round=2 -o out/check-rim-round.stl afo_shell.scad
+          python - <<'EOF' | tee -a render-log.txt
+          import afo
+          cases = (("check-toe-wall", "DEMO-S", "plate_end_wall", 8, 1),
+                   ("check-rim-round", "DEMO-M", "rim_round", 2, -1))
+          for stl, base, name, value, sign in cases:
+              p = dict(afo.PRESETS[base], **{name: value})
+              problems = afo.check_stl(f"out/{stl}.stl", p)
+              cm3 = afo.mass_report(f"out/{stl}.stl", 1)[1]
+              base_cm3 = afo.mass_report(f"out/{base}.stl", 1)[1]
+              print(f"{stl}: {name} = {value}, volume {cm3:.1f} cm3 (base {base_cm3:.1f}), problems {problems}")
+              assert not problems, problems
+              assert sign * (cm3 - base_cm3) > 0, "the option did not change the volume as expected"
+          EOF
       - name: Fail if anything is missing
         run: |
           ls -la out out/sweep

@@ -77,8 +77,8 @@ class TestScadFile(unittest.TestCase):
             self.assertIsNotNone(m, name)
             self.assertEqual(float(m.group(2)), lo, name)
             self.assertEqual(float(m.group(4)), hi, name)
-            # The scad defaults are the DEMO-M preset.
-            self.assertEqual(float(m.group(1)), afo.PRESETS["DEMO-M"][name], name)
+            # The scad defaults are the DEMO-M preset (or the default of an optional parameter).
+            self.assertEqual(float(m.group(1)), {**afo.OPTIONAL, **afo.PRESETS["DEMO-M"]}[name], name)
 
     def test_derived_formulas_in_step(self):
         for snippet in ("ankle_z = 0.3 * foot_length", "heel_depth = heel_width * 1.1",
