@@ -11,6 +11,8 @@ foot_length = 240;        // [120:1:320]
 forefoot_width = 90;      // [50:1:120]
 heel_width = 62;          // [40:1:90]
 foot_plate = "full";      // [full, three_quarter]
+// Toe wall height at the end of a three_quarter plate. 0 = no wall.
+plate_end_wall = 0;       // [0:1:10]
 
 /* [Leg] */
 ankle_width = 66;         // [40:1:100]
@@ -24,6 +26,8 @@ wall_thickness = 3.5;     // [2:0.5:6]
 trimline_height = 30;     // [10:1:60]
 rim_flare = 4;            // [0:0.5:10]
 edge_radius = 5;          // [0:0.5:10]
+// Chamfer of the outer rim top edge. 0 = sharp rim.
+rim_round = 0;            // [0:0.5:3]
 
 /* [Strap slots] */
 strap_slot_count = 2;     // [0:1:4]
@@ -91,9 +95,12 @@ module leg(off, ext) {
         ring(ankle_width + 2 * off, ankle_depth + 2 * off, ankle_z);
         ring(calf_width + 2 * off, calf_depth + 2 * off, calf_z);
     }
+    // Only the outer body gets the rim chamfer: the top disk is rr smaller on each side.
+    rr = off > 0 ? rim_round : 0;
     hull() {
         ring(calf_width + 2 * off, calf_depth + 2 * off, calf_z);
-        ring(calf_width + 2 * (rim_flare + off), calf_depth + 2 * (rim_flare + off), shell_height);
+        ring(calf_width + 2 * (rim_flare + off), calf_depth + 2 * (rim_flare + off), shell_height - rr);
+        ring(calf_width + 2 * (rim_flare + off - rr), calf_depth + 2 * (rim_flare + off - rr), shell_height);
     }
     if (ext > 0)
         hull() {
@@ -202,11 +209,22 @@ module plate_keep() {
     translate([-big / 2, plate_end - big, -big / 2]) cube([big, big, big]);
 }
 
+// Toe wall across the plate end: one cube, kept inside the plate outline.
+module toe_wall() {
+    intersection() {
+        translate([-big / 2, plate_end - wall_thickness, 0]) cube([big, wall_thickness, plate_end_wall]);
+        foot_outline(wall_thickness, plate_end_wall);
+    }
+}
+
 module afo() {
     if (foot_plate == "three_quarter")
-        intersection() {
-            shell();
-            plate_keep();
+        union() {
+            intersection() {
+                shell();
+                plate_keep();
+            }
+            if (plate_end_wall > 0) toe_wall();
         }
     else
         shell();
