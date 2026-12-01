@@ -32,18 +32,28 @@ jobs:
         run: |
           openscad -p presets/afo_presets.json -P DEMO-S -D plate_end_wall=8 -o out/check-toe-wall.stl afo_shell.scad
           openscad -p presets/afo_presets.json -P DEMO-M -D rim_round=2 -o out/check-rim-round.stl afo_shell.scad
+          openscad -p presets/sweep_presets.json -P SWEEP-rim_flare-0 -D rim_round=2 -o out/check-rim-round-flare0.stl afo_shell.scad
           python - <<'EOF' | tee -a render-log.txt
           import afo
-          cases = (("check-toe-wall", "DEMO-S", "plate_end_wall", 8, 1),
-                   ("check-rim-round", "DEMO-M", "rim_round", 2, -1))
-          for stl, base, name, value, sign in cases:
-              p = dict(afo.PRESETS[base], **{name: value})
+          # sign: +1 volume must grow, -1 must shrink, 0 must change.
+          # With rim_flare > 0 the full-size rim disk sits rim_round lower, so the flare cone gets
+          # steeper and can add more material than the chamfer removes. With rim_flare = 0 the
+          # chamfer only removes material.
+          sweep = afo.sweep_sets()
+          cases = (("check-toe-wall", afo.PRESETS["DEMO-S"], "out/DEMO-S.stl", "plate_end_wall", 8, 1),
+                   ("check-rim-round", afo.PRESETS["DEMO-M"], "out/DEMO-M.stl", "rim_round", 2, 0),
+                   ("check-rim-round-flare0", sweep["SWEEP-rim_flare-0"],
+                    "out/sweep/SWEEP-rim_flare-0.stl", "rim_round", 2, -1))
+          for stl, base, base_stl, name, value, sign in cases:
+              p = dict(base, **{name: value})
               problems = afo.check_stl(f"out/{stl}.stl", p)
               cm3 = afo.mass_report(f"out/{stl}.stl", 1)[1]
-              base_cm3 = afo.mass_report(f"out/{base}.stl", 1)[1]
-              print(f"{stl}: {name} = {value}, volume {cm3:.1f} cm3 (base {base_cm3:.1f}), problems {problems}")
+              base_cm3 = afo.mass_report(base_stl, 1)[1]
+              print(f"{stl}: {name} = {value}, volume {cm3:.2f} cm3 (base {base_cm3:.2f}), problems {problems}")
               assert not problems, problems
-              assert sign * (cm3 - base_cm3) > 0, "the option did not change the volume as expected"
+              diff = cm3 - base_cm3
+              assert (abs(diff) > 0.01) if sign == 0 else (sign * diff > 0.01), \
+                  "the option did not change the volume as expected"
           EOF
       - name: Fail if anything is missing
         run: |

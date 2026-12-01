@@ -217,9 +217,15 @@ checks that the volume grows.
 `rim_round` chamfers the outer top edge of the calf rim. The rim hull gets one extra thin disk: the
 full-size disk sits `rim_round` mm below the top, and the top disk is `rim_round` mm smaller on each
 side. The inner surface does not change. The width of the bounding box does not change. With a leg lean,
-the back of the box moves by `tan(angle) x rim_round` at most, and `expected_bbox` includes this. The
-render is verified only in GitHub Actions: the workflow renders DEMO-M with `rim_round = 2`, checks the
-bounding box, and checks that the volume gets smaller.
+the back of the box moves by `tan(angle) x rim_round` at most, and `expected_bbox` includes this.
+
+Because the full-size disk sits `rim_round` mm lower, the flare cone below it gets a little steeper.
+With `rim_flare > 0` this can add more material than the chamfer removes: in the GitHub Actions run,
+DEMO-M with `rim_round = 2` measured 263.2 cm3 against 262.8 cm3 without it. With `rim_flare = 0` the
+cone is straight and the chamfer only removes material. The render is verified only in GitHub Actions:
+the workflow renders DEMO-M with `rim_round = 2` (checks the bounding box and that the volume changes)
+and the `rim_flare = 0` sweep set with `rim_round = 2` (checks the bounding box and that the volume
+gets smaller).
 
 ## Design notes
 

@@ -149,6 +149,10 @@ class TestRimRound(unittest.TestCase):
 
     def test_bbox_unchanged_with_2(self):
         self.assertEqual(afo.expected_bbox(dict(M, rim_round=2)), afo.expected_bbox(M))
+        # The flare-0 sweep set that CI renders with rim_round = 2 is valid and keeps its box.
+        flat = afo.sweep_sets()["SWEEP-rim_flare-0"]
+        self.assertEqual(afo.validate(dict(flat, rim_round=2)), [])
+        self.assertEqual(afo.expected_bbox(dict(flat, rim_round=2)), afo.expected_bbox(flat))
         # With a backward lean the full-size disk sits rr lower, so y min moves by lean x rr only.
         p = dict(M, ankle_angle=-10)
         lo0, hi0 = afo.expected_bbox(p)
