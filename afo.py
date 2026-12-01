@@ -39,7 +39,13 @@ RANGES = {
     "vent_rows": (0, 4, True),
     "vent_cols": (0, 4, True),
     "vent_diameter": (4, 12, False),
+    "plate_end_wall": (0, 10, False),
+    "rim_round": (0, 3, False),
 }
+
+# Optional parameters and their defaults. A set may leave them out.
+# The defaults give the old shape, so the preset files do not change.
+OPTIONAL = {"plate_end_wall": 0, "rim_round": 0}
 
 # name: allowed text values. The first value is the default.
 CHOICES = {
@@ -146,6 +152,7 @@ def leg_width_at(p, d, z):
 def validate(p):
     """Return a list of error strings. An empty list means the set is valid."""
     errors = []
+    p = {**OPTIONAL, **p}
     for name in sorted(set(p) - set(RANGES) - set(CHOICES)):
         errors.append(f"{name}: unknown parameter")
     for name, (lo, hi, is_int) in RANGES.items():
@@ -203,6 +210,10 @@ def validate(p):
         half_span = (cols - 1) / 2 * d["vent_pitch_x"] + vd / 2
         if half_span > 0.3 * leg_width_at(p, d, lo):
             errors.append("ventilation pattern is too wide for the posterior leaf")
+    if p["plate_end_wall"] >= p["trimline_height"]:
+        errors.append("plate_end_wall must be lower than trimline_height")
+    if p["rim_round"] >= p["wall_thickness"]:
+        errors.append("rim_round must be less than wall_thickness")
     return errors
 
 
@@ -256,8 +267,9 @@ def plate_x_range(p, d):
 
 def expected_bbox(p):
     """Return ((xmin, ymin, zmin), (xmax, ymax, zmax)) for the shell."""
+    p = {**OPTIONAL, **p}
     d = derived(p)
-    w, h, flare = p["wall_thickness"], p["shell_height"], p["rim_flare"]
+    w, h, flare, rr = p["wall_thickness"], p["shell_height"], p["rim_flare"], p["rim_round"]
     plate_lo, plate_hi = plate_x_range(p, d)
     leg_half = max(d["calf_width"] + 2 * flare, p["ankle_width"], p["heel_width"]) / 2 + w
     x_lo, x_hi = min(-leg_half, plate_lo), max(leg_half, plate_hi)
@@ -265,7 +277,9 @@ def expected_bbox(p):
         x_lo, x_hi = -x_hi, -x_lo
     rings = ((0.0, d["heel_depth"]), (0.0, d["ankle_depth"]),
              (leg_y(d, d["calf_z"]), d["calf_depth"]),
-             (leg_y(d, h), d["calf_depth"] + 2 * flare))
+             (leg_y(d, h - rr), d["calf_depth"] + 2 * flare),
+             (leg_y(d, h), d["calf_depth"] + 2 * flare - 2 * rr))
+    # The toe wall sits inside the plate outline and below the trimline: no change.
     y_min = min(c - depth / 2 for c, depth in rings) - w
     if p["foot_plate"] == "three_quarter":
         y_plate = d["plate_end"]
@@ -381,6 +395,11 @@ def mass_report(path, density):
     return len(tris), cm3, cm3 * density
 
 
+def mass_with_infill(volume_cm3, density, infill_pct, shell_fraction=0.5):
+    """Rough printed mass in g. The shell share is solid; the rest is filled at infill_pct."""
+    return density * volume_cm3 * (shell_fraction + (1 - shell_fraction) * infill_pct / 100)
+
+
 def check_stl(path, p, tol=1.5):
     """Return a list of problems with a rendered STL. Empty means OK."""
     tris, box = read_stl(path)
@@ -418,13 +437,27 @@ def stl_command(exe, preset_file, name, stl):
     return [exe, "-p", str(preset_file), "-P", name, "-o", str(stl), str(SCAD)]
 
 
-def png_command(exe, stl, png, view=None, side="right"):
-    """Command that renders a PNG of an STL file. view=None keeps the default camera."""
-    cmd = [exe] + IMAGE_ARGS
-    if view is not None:
-        rx, ry, rz = view_rotation(view, side)
-        cmd += [f"--camera=0,0,0,{rx},{ry},{rz},500",
-                "--projection=" + ("p" if view == "iso" else "o")]
+def common_camera(bboxes):
+    """Camera distance in mm that fits the largest box: 2.2 x the largest diagonal, at least 100."""
+    if not bboxes:
+        raise ValueError("common_camera needs at least one bounding box")
+    diag = max(math.dist(lo, hi) for lo, hi in bboxes)
+    return max(100, round(2.2 * diag))
+
+
+def png_command(exe, stl, png, view=None, side="right", dist=None):
+    """Command that renders a PNG of an STL file. view=None keeps the default camera.
+
+    dist: a fixed camera distance in mm (common scale). It replaces --viewall.
+    """
+    if dist is None:
+        cmd = [exe] + IMAGE_ARGS
+    else:
+        cmd = [exe] + [a for a in IMAGE_ARGS if a != "--viewall"]
+    if view is not None or dist is not None:
+        rx, ry, rz = view_rotation(view or "iso", side)
+        cmd += [f"--camera=0,0,0,{rx},{ry},{rz},{500 if dist is None else dist}",
+                "--projection=" + ("p" if view in (None, "iso") else "o")]
     return cmd + ["-D", f'stl_file="{Path(stl).resolve().as_posix()}"', "-o", str(png), str(VIEW_SCAD)]
 
 
@@ -436,7 +469,7 @@ def _run(cmd, out):
     return True
 
 
-def _render_set(exe, preset_file, name, p, out_dir, views, material, density):
+def _render_set(exe, preset_file, name, p, out_dir, views, material, density, dist=None):
     """Render one parameter set. Return (problems, mass in g or None)."""
     stl = out_dir / f"{name}.stl"
     _run(stl_command(exe, preset_file, name, stl), stl)
@@ -446,7 +479,7 @@ def _render_set(exe, preset_file, name, p, out_dir, views, material, density):
     problems = check_stl(stl, p)
     for view in views:
         png = out_dir / (f"{name}.png" if view is None else f"{name}_{view}.png")
-        _run(png_command(exe, stl, png, view, p["side"]), png)
+        _run(png_command(exe, stl, png, view, p["side"], dist), png)
         problems += check_png(png) if png.exists() else [f"no {png.name}"]
     tris, cm3, grams = mass_report(stl, density)
     if cm3 <= 0:
@@ -456,13 +489,13 @@ def _render_set(exe, preset_file, name, p, out_dir, views, material, density):
     return problems, grams
 
 
-def render_all(exe, material="PP", density=MATERIALS["PP"]):
+def render_all(exe, material="PP", density=MATERIALS["PP"], dist=None):
     """Render STL and five PNG views for every preset. Return True when all checks pass."""
     OUT_DIR.mkdir(exist_ok=True)
     ok = True
     for name, p in PRESETS.items():
         problems, _ = _render_set(exe, PRESET_FILE, name, p, OUT_DIR,
-                                  [None] + list(VIEWS), material, density)
+                                  [None] + list(VIEWS), material, density, dist)
         ok = ok and not problems
     return ok
 
@@ -491,13 +524,13 @@ def write_gallery(entries, path, material, density):
     return path
 
 
-def render_sweep(exe, material="PP", density=MATERIALS["PP"]):
+def render_sweep(exe, material="PP", density=MATERIALS["PP"], dist=None):
     """Render the sweep sets (STL and iso PNG) and write gallery.html. Return True when all pass."""
     sweep_dir = OUT_DIR / "sweep"
     sweep_dir.mkdir(parents=True, exist_ok=True)
     entries = []
     for name, p in sweep_sets().items():
-        problems, grams = _render_set(exe, SWEEP_FILE, name, p, sweep_dir, ["iso"], material, density)
+        problems, grams = _render_set(exe, SWEEP_FILE, name, p, sweep_dir, ["iso"], material, density, dist)
         entries.append({"name": name, "caption": sweep_caption(p), "png": f"{name}_iso.png",
                         "mass_g": grams, "problems": problems})
     gallery = write_gallery(entries, sweep_dir / "gallery.html", material, density)
@@ -512,7 +545,17 @@ def main(argv=None):
     ap.add_argument("--density", type=float, help="density in g/cm3; overrides --material")
     ap.add_argument("--sweep", action="store_true", help="also render the parameter sweep gallery")
     ap.add_argument("--mass", metavar="STL", help="print volume and mass of one STL file, then stop")
+    ap.add_argument("--infill", type=float, default=100, metavar="PCT",
+                    help="print infill in percent for the --mass estimate, 0 to 100 (default 100)")
+    ap.add_argument("--shell-fraction", type=float, default=0.5, metavar="F",
+                    help="share of the volume printed solid as walls, 0 to 1 (default 0.5)")
+    ap.add_argument("--common-scale", action="store_true",
+                    help="render all images with one camera distance, so they share one scale")
     args = ap.parse_args(argv)
+    if not (math.isfinite(args.infill) and 0 <= args.infill <= 100):
+        ap.error("--infill must be 0 to 100")
+    if not (math.isfinite(args.shell_fraction) and 0 <= args.shell_fraction <= 1):
+        ap.error("--shell-fraction must be 0 to 1")
     if args.density is not None:
         if not (math.isfinite(args.density) and args.density > 0):
             ap.error("--density must be a positive number")
@@ -528,6 +571,10 @@ def main(argv=None):
         tris, cm3, grams = mass_report(args.mass, density)
         print(f"{args.mass}: {tris} triangles, volume {cm3:.1f} cm3, "
               f"mass {grams:.0f} g ({material}, {density:.2f} g/cm3)")
+        if args.infill != 100:
+            g = mass_with_infill(cm3, density, args.infill, args.shell_fraction)
+            print(f"  with {args.infill:g} % infill and shell fraction {args.shell_fraction:g}: "
+                  f"mass {g:.0f} g (rough planning number)")
         return 0
 
     print(f"Wrote {write_presets().relative_to(HERE).as_posix()} ({len(PRESETS)} synthetic presets, all valid)")
@@ -541,15 +588,20 @@ def main(argv=None):
         sets = sweep_sets()
         path = write_presets(SWEEP_FILE, sets)
         print(f"Wrote {path.relative_to(HERE).as_posix()} ({len(sets)} sweep sets around {SWEEP_BASE}, all valid)")
+    dist = None
+    if args.common_scale:
+        rendered = list(PRESETS.values()) + (list(sweep_sets().values()) if args.sweep else [])
+        dist = common_camera([expected_bbox(p) for p in rendered])
+        print(f"Common scale: camera distance {dist} mm for all images")
     exe = find_openscad()
     if exe is None:
         print("OpenSCAD was not found on this computer. No PNG or STL was rendered.")
         print("Install OpenSCAD or set the OPENSCAD variable to its path, then run this again.")
         return 0
     print(f"Rendering with {exe}")
-    ok = render_all(exe, material, density)
+    ok = render_all(exe, material, density, dist)
     if args.sweep:
-        ok = render_sweep(exe, material, density) and ok
+        ok = render_sweep(exe, material, density, dist) and ok
     return 0 if ok else 1
 
 
