@@ -124,7 +124,9 @@ class TestToeWall(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             for committed, sets in ((afo.PRESET_FILE, None), (afo.SWEEP_FILE, afo.sweep_sets())):
                 new = afo.write_presets(Path(tmp) / committed.name, sets)
-                self.assertEqual(new.read_text(encoding="utf-8"), committed.read_text(encoding="utf-8"))
+                # Normalize line ends: git may check out CRLF on Windows.
+                self.assertEqual(new.read_text(encoding="utf-8").replace("\r\n", "\n"),
+                                 committed.read_text(encoding="utf-8").replace("\r\n", "\n"))
                 data = json.loads(new.read_text(encoding="utf-8"))["parameterSets"]
                 for p in data.values():
                     self.assertNotIn("plate_end_wall", p)

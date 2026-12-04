@@ -32,6 +32,8 @@ rim_round = 0;            // [0:0.5:3]
 /* [Strap slots] */
 strap_slot_count = 2;     // [0:1:4]
 strap_slot_width = 30;    // [15:1:50]
+// Shift of the slot centers along Y. + is toward the toes. 0 = old position.
+strap_slot_offset = 0;    // [-10:1:10]
 
 /* [Ventilation] */
 vent_rows = 3;            // [0:1:4]
@@ -161,7 +163,7 @@ module strap_slots() {
             z = strap_slot_count == 1
                 ? slot_z_top
                 : slot_z_top - i * (slot_z_top - slot_z_bottom) / (strap_slot_count - 1);
-            translate([0, slot_y + leg_y(z), z]) yz_extrude() slot_2d();
+            translate([0, slot_y + strap_slot_offset + leg_y(z), z]) yz_extrude() slot_2d();
         }
 }
 
