@@ -41,11 +41,12 @@ RANGES = {
     "vent_diameter": (4, 12, False),
     "plate_end_wall": (0, 10, False),
     "rim_round": (0, 3, False),
+    "strap_slot_offset": (-10, 10, False),
 }
 
 # Optional parameters and their defaults. A set may leave them out.
 # The defaults give the old shape, so the preset files do not change.
-OPTIONAL = {"plate_end_wall": 0, "rim_round": 0}
+OPTIONAL = {"plate_end_wall": 0, "rim_round": 0, "strap_slot_offset": 0}
 
 # name: allowed text values. The first value is the default.
 CHOICES = {
@@ -101,6 +102,14 @@ CALF_RATIO = 0.85
 FOREFOOT_SHIFT = 0.08  # medial forefoot shift / forefoot width
 FLARE_ZONE = 15        # height of the flared rim zone
 SLOT_GAP_MIN = 10      # minimum solid material between two strap slots
+SLOT_Y = -11           # strap slot center in Y, just behind the anterior cut
+SLOT_GAP = 5           # strap slot size along Y
+
+# Size table: foot lengths and fixed width ratios. Demo round numbers, not anthropometric data.
+SIZE_LENGTHS = range(160, 281, 20)
+SIZE_RATIOS = {"forefoot_width": 0.375, "heel_width": 0.26, "ankle_width": 0.275}
+SIZE_FILE = HERE / "presets" / "size_presets.json"
+REPORT_FILE = OUT_DIR / "report.md"
 
 # OpenSCAD camera rotations (x, y, z in degrees) for the right side.
 # Rotation (90, 0, 0) looks from -Y, which is behind the heel.
@@ -214,7 +223,22 @@ def validate(p):
         errors.append("plate_end_wall must be lower than trimline_height")
     if p["rim_round"] >= p["wall_thickness"]:
         errors.append("rim_round must be less than wall_thickness")
+    if n >= 1:
+        # Slot Y span, relative to the leg axis. Keep it in the side flanges of the leaf.
+        y_front = SLOT_Y + p["strap_slot_offset"] + SLOT_GAP / 2
+        y_back = SLOT_Y + p["strap_slot_offset"] - SLOT_GAP / 2
+        z_low = d["slot_z_top"] if n == 1 else d["slot_z_bottom"]
+        if y_front > -1:
+            errors.append("strap_slot_offset moves the slots into the anterior cut")
+        if y_back < -(leg_depth_at(p, d, z_low) / 2 - 2):
+            errors.append("strap_slot_offset moves the slots past the back of the leg cavity")
     return errors
+
+
+def leg_depth_at(p, d, z):
+    """Inner leg depth (Y) at height z between the ankle and the calf ring."""
+    f = (z - d["ankle_z"]) / (d["calf_z"] - d["ankle_z"])
+    return d["ankle_depth"] + (d["calf_depth"] - d["ankle_depth"]) * f
 
 
 def _ellipse(cx, cy, a, b, n=720):
@@ -280,6 +304,7 @@ def expected_bbox(p):
              (leg_y(d, h - rr), d["calf_depth"] + 2 * flare),
              (leg_y(d, h), d["calf_depth"] + 2 * flare - 2 * rr))
     # The toe wall sits inside the plate outline and below the trimline: no change.
+    # strap_slot_offset only moves holes inside the shell: no change.
     y_min = min(c - depth / 2 for c, depth in rings) - w
     if p["foot_plate"] == "three_quarter":
         y_plate = d["plate_end"]
@@ -326,6 +351,97 @@ def write_presets(path=PRESET_FILE, presets=None):
     }
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def size_table(lengths=SIZE_LENGTHS, base=None):
+    """Return (valid, failed) for the foot-length size table.
+
+    valid: {name: params}. failed: {name: errors}. Other values come from the base set (DEMO-M).
+    """
+    base = PRESETS[SWEEP_BASE] if base is None else base
+    valid, failed = {}, {}
+    for length in lengths:
+        p = dict(base, foot_length=length)
+        p.update({k: round(r * length, 1) for k, r in SIZE_RATIOS.items()})
+        errs = validate(p)
+        if errs:
+            failed[f"SIZE-{length}"] = errs
+        else:
+            valid[f"SIZE-{length}"] = p
+    return valid, failed
+
+
+def all_sets():
+    """Return {name: params} for the presets, the sweep sets and the valid size sets."""
+    return {**PRESETS, **sweep_sets(), **size_table()[0]}
+
+
+def _num(v):
+    return f"{v:g}" if isinstance(v, (int, float)) and not isinstance(v, bool) else str(v)
+
+
+def diff_lines(name_a, a, name_b, b):
+    """Return text lines that list the parameter and derived-value changes from set a to set b."""
+    a, b = {**OPTIONAL, **a}, {**OPTIONAL, **b}
+    params = [k for k in list(RANGES) + list(CHOICES) if a[k] != b[k]]
+    if not params:
+        return [f"{name_a} -> {name_b}: no differences"]
+    lines = [f"{name_a} -> {name_b}: {len(params)} parameter(s) differ", "Parameters:"]
+    lines += [f"  {k}: {_num(a[k])} -> {_num(b[k])}" for k in params]
+    da, db = derived(a), derived(b)
+    changed = [k for k in da if abs(db[k] - da[k]) > 1e-9]
+    lines.append("Derived values:" if changed else "Derived values: no change")
+    lines += [f"  {k}: {da[k]:.2f} -> {db[k]:.2f} ({db[k] - da[k]:+.2f})" for k in changed]
+    return lines
+
+
+def report_text(stl_dir=OUT_DIR, material="PP", density=MATERIALS["PP"]):
+    """Return a Markdown report of all parameters, derived values, bbox, volume and mass per preset.
+
+    Volume and mass come from stl_dir/<preset>.stl when it exists, else the cell says "not rendered".
+    """
+    names = list(PRESETS)
+    sets = {n: {**OPTIONAL, **PRESETS[n]} for n in names}
+
+    def row(label, cells):
+        return f"| {label} | " + " | ".join(cells) + " |"
+    head = [row("Parameter", names), "|---|" + "---|" * len(names)]
+    lines = [
+        "# AFO parameter report", "",
+        "Demonstration only. Not a medical device. Not for patient use. All data is synthetic.", "",
+        f"Mass material: {material} ({density:.2f} g/cm3). Volume and mass come from the rendered STL "
+        "files; without OpenSCAD the cells say \"not rendered\".", "",
+        "## Parameters", "", *head]
+    lines += [row(k, [_num(sets[n][k]) for n in names]) for k in list(RANGES) + list(CHOICES)]
+    lines += ["", "## Derived values (mm; lean is tan of ankle_angle)", "",
+              row("Value", names), head[1]]
+    ds = {n: derived(sets[n]) for n in names}
+    lines += [row(k, [f"{ds[n][k]:.2f}" for n in names]) for k in ds[names[0]]]
+    boxes = {n: expected_bbox(sets[n]) for n in names}
+    vol, mass = [], []
+    for n in names:
+        stl = Path(stl_dir) / f"{n}.stl"
+        if stl.is_file():
+            _, cm3, grams = mass_report(stl, density)
+            vol.append(f"{cm3:.1f} cm3")
+            mass.append(f"{grams:.0f} g")
+        else:
+            vol.append("not rendered")
+            mass.append("not rendered")
+    lines += ["", "## Bounding box, volume and mass", "", row("Item", names), head[1],
+              row("bbox min x, y, z (mm)", [", ".join(f"{v:.1f}" for v in boxes[n][0]) for n in names]),
+              row("bbox max x, y, z (mm)", [", ".join(f"{v:.1f}" for v in boxes[n][1]) for n in names]),
+              row("envelope (mm)", [" x ".join(f"{boxes[n][1][i] - boxes[n][0][i]:.0f}" for i in range(3))
+                                    for n in names]),
+              row("volume", vol), row(f"mass ({material})", mass)]
+    return "\n".join(lines) + "\n"
+
+
+def write_report(path=REPORT_FILE, stl_dir=OUT_DIR, material="PP", density=MATERIALS["PP"]):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(report_text(stl_dir, material, density), encoding="utf-8", newline="\n")
     return path
 
 
@@ -551,6 +667,12 @@ def main(argv=None):
                     help="share of the volume printed solid as walls, 0 to 1 (default 0.5)")
     ap.add_argument("--common-scale", action="store_true",
                     help="render all images with one camera distance, so they share one scale")
+    ap.add_argument("--report", action="store_true",
+                    help="write out/report.md (parameters, derived values, bbox, volume, mass), then stop")
+    ap.add_argument("--diff", nargs=2, metavar=("A", "B"),
+                    help="print how parameter set B differs from set A, then stop")
+    ap.add_argument("--size-table", action="store_true",
+                    help="write presets/size_presets.json (foot length 160 to 280 mm), then stop")
     args = ap.parse_args(argv)
     if not (math.isfinite(args.infill) and 0 <= args.infill <= 100):
         ap.error("--infill must be 0 to 100")
@@ -575,6 +697,28 @@ def main(argv=None):
             g = mass_with_infill(cm3, density, args.infill, args.shell_fraction)
             print(f"  with {args.infill:g} % infill and shell fraction {args.shell_fraction:g}: "
                   f"mass {g:.0f} g (rough planning number)")
+        return 0
+    if args.diff:
+        sets = all_sets()
+        unknown = [n for n in args.diff if n not in sets]
+        if unknown:
+            print(f"Unknown parameter set: {', '.join(unknown)}. Known sets: {', '.join(sets)}")
+            return 2
+        a, b = args.diff
+        print("\n".join(diff_lines(a, sets[a], b, sets[b])))
+        return 0
+    if args.report:
+        path = write_report(material=material, density=density)
+        print(f"Wrote {path.relative_to(HERE).as_posix()} ({len(PRESETS)} presets, "
+              f"{len(RANGES) + len(CHOICES)} parameter rows)")
+        return 0
+    if args.size_table:
+        valid, failed = size_table()
+        path = write_presets(SIZE_FILE, valid)
+        shown = path.relative_to(HERE) if path.is_relative_to(HERE) else path
+        print(f"Wrote {shown.as_posix()} ({len(valid)} size sets, all valid)")
+        for name, errs in failed.items():
+            print(f"  {name} not written: {'; '.join(errs)}")
         return 0
 
     print(f"Wrote {write_presets().relative_to(HERE).as_posix()} ({len(PRESETS)} synthetic presets, all valid)")

@@ -28,11 +28,12 @@ jobs:
         run: python afo.py --mass out/DEMO-M.stl --material PETG | tee -a render-log.txt
       - name: Infill-aware mass estimate
         run: python afo.py --mass out/DEMO-M.stl --material PETG --infill 20 | tee -a render-log.txt
-      - name: Render the toe wall and rim rounding options and check them
+      - name: Render the toe wall, rim rounding and strap slot offset options and check them
         run: |
           openscad -p presets/afo_presets.json -P DEMO-S -D plate_end_wall=8 -o out/check-toe-wall.stl afo_shell.scad
           openscad -p presets/afo_presets.json -P DEMO-M -D rim_round=2 -o out/check-rim-round.stl afo_shell.scad
           openscad -p presets/sweep_presets.json -P SWEEP-rim_flare-0 -D rim_round=2 -o out/check-rim-round-flare0.stl afo_shell.scad
+          openscad -p presets/afo_presets.json -P DEMO-M -D strap_slot_offset=-8 -o out/check-slot-offset.stl afo_shell.scad
           python - <<'EOF' | tee -a render-log.txt
           import afo
           # sign: +1 volume must grow, -1 must shrink, 0 must change.
@@ -43,7 +44,8 @@ jobs:
           cases = (("check-toe-wall", afo.PRESETS["DEMO-S"], "out/DEMO-S.stl", "plate_end_wall", 8, 1),
                    ("check-rim-round", afo.PRESETS["DEMO-M"], "out/DEMO-M.stl", "rim_round", 2, 0),
                    ("check-rim-round-flare0", sweep["SWEEP-rim_flare-0"],
-                    "out/sweep/SWEEP-rim_flare-0.stl", "rim_round", 2, -1))
+                    "out/sweep/SWEEP-rim_flare-0.stl", "rim_round", 2, -1),
+                   ("check-slot-offset", afo.PRESETS["DEMO-M"], "out/DEMO-M.stl", "strap_slot_offset", -8, 0))
           for stl, base, base_stl, name, value, sign in cases:
               p = dict(base, **{name: value})
               problems = afo.check_stl(f"out/{stl}.stl", p)

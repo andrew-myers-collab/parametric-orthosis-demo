@@ -9,7 +9,7 @@
 
 Custom ankle-foot orthoses (AFOs) are shaped from a few body measurements. This project shows, in a small
 and readable form, how such a shell can be described with parameters: a parametric OpenSCAD model turns
-sixteen numbers (plus two optional ones) and two choices into a posterior-leaf style shell, and a standard-library Python script
+sixteen numbers (plus three optional ones) and two choices into a posterior-leaf style shell, and a standard-library Python script
 checks that each set is in range and consistent before anything is rendered. The script also renders four
 standard views, estimates the part mass from the STL, and builds a parameter sweep gallery.
 
@@ -21,6 +21,9 @@ py -3 afo.py --sweep                      # same, plus the parameter sweep galle
 py -3 afo.py --mass out/DEMO-M.stl --material PETG   # volume and mass of a rendered STL
 py -3 afo.py --mass out/DEMO-M.stl --material PETG --infill 20   # plus a rough printed mass
 py -3 afo.py --sweep --common-scale       # all images at one camera distance (one scale)
+py -3 afo.py --report                     # write out/report.md (parameters, derived values, bbox, mass)
+py -3 afo.py --diff DEMO-M SWEEP-ankle_angle-10   # what differs between two parameter sets
+py -3 afo.py --size-table                 # write presets/size_presets.json (foot length 160-280 mm)
 py -3 -m unittest discover -s tests -v    # run the tests
 ```
 
@@ -121,16 +124,17 @@ OpenSCAD the script validates the parameters, writes the presets, and says that 
 | vent_diameter | 4-12 mm | ventilation hole diameter |
 | plate_end_wall | 0-10 mm, default 0 | toe wall height at the end of a three_quarter plate; 0 = no wall |
 | rim_round | 0-3 mm, default 0 | chamfer of the outer rim top edge; 0 = sharp rim |
+| strap_slot_offset | -10 to 10 mm, default 0 | shift of the strap slot centers along Y; + is toward the toes |
 
-`plate_end_wall` and `rim_round` are optional. A set that leaves them out gets the default 0, which gives
-the old shape, so the DEMO-S/M/L and sweep preset files do not change.
+`plate_end_wall`, `rim_round` and `strap_slot_offset` are optional. A set that leaves them out gets the
+default 0, which gives the old shape, so the DEMO-S/M/L and sweep preset files do not change.
 
 Cross checks: heel not wider than forefoot, calf wider than ankle + 10, trimline below the ankle, shell
 taller than ankle + 50, wall not more than a quarter of the heel width, strap slots fit and do not overlap,
 edge radius fits below the ankle, the leaning leg stays 10 mm behind the plate end, a three-quarter plate
 still holds the heel, vent rows fit and do not overlap, the vent pattern stays in the middle 60 % of
-the leaf width, the toe wall is lower than the trimline, and the rim chamfer is less than the wall
-thickness.
+the leaf width, the toe wall is lower than the trimline, the rim chamfer is less than the wall
+thickness, and shifted strap slots stay between the anterior cut and the back of the leg cavity.
 
 ## Features
 
@@ -227,6 +231,60 @@ the workflow renders DEMO-M with `rim_round = 2` (checks the bounding box and th
 and the `rim_flare = 0` sweep set with `rim_round = 2` (checks the bounding box and that the volume
 gets smaller).
 
+### Parameter report file
+`--report` writes `out/report.md` and stops. It has three Markdown tables with one column per preset
+(DEMO-S, DEMO-M, DEMO-L): all 21 parameters (optional ones with their defaults filled in), the derived
+values, and the expected bounding box, envelope, volume and mass. Volume and mass come from
+`out/<preset>.stl` when that file exists; without OpenSCAD the cells say "not rendered". Use
+`--material` or `--density` to pick the mass material. The text has no date or time, so a rerun on the
+same files gives the same file. Part of the real output on a computer without OpenSCAD:
+
+```
+| Item | DEMO-S | DEMO-M | DEMO-L |
+|---|---|---|---|
+| bbox min x, y, z (mm) | -43.8, -38.1, -3.0 | -65.9, -57.1, -3.5 | -79.9, -45.2, -4.5 |
+| bbox max x, y, z (mm) | 43.8, 102.2, 200.0 | 65.9, 209.4, 320.0 | 79.9, 253.8, 390.0 |
+| envelope (mm) | 88 x 140 x 203 | 132 x 267 x 324 | 160 x 299 x 394 |
+| volume | not rendered | not rendered | not rendered |
+| mass (PP) | not rendered | not rendered | not rendered |
+```
+
+### Two-set diff
+`--diff A B` prints the parameters that differ from set A to set B, then each derived value that
+changes, with the signed change. A and B can be any preset, sweep set or size set name. Identical sets
+print "no differences". An unknown name prints the known names and exits with code 2. Real output:
+
+```
+DEMO-M -> SWEEP-ankle_angle-10: 1 parameter(s) differ
+Parameters:
+  ankle_angle: 0 -> 10
+Derived values:
+  lean: 0.00 -> 0.18 (+0.18)
+```
+
+### Sizing table from foot length
+`--size-table` writes `presets/size_presets.json` with seven sets, SIZE-160 to SIZE-280 (foot length in
+20 mm steps). Three widths follow the foot length: `forefoot_width = 0.375 x L`, `heel_width = 0.26 x L`
+and `ankle_width = 0.275 x L`, rounded to 0.1 mm. All other values come from DEMO-M. These ratios are
+demo round numbers, not anthropometric data. Each set must pass `validate`; a set that fails is listed
+with its errors and is not written. All seven sets pass. The file uses the Customizer format, so
+`openscad -p presets/size_presets.json -P SIZE-200 -o out/SIZE-200.stl afo_shell.scad` renders one.
+
+| Set | foot_length | forefoot_width | heel_width | ankle_width |
+|---|---|---|---|---|
+| SIZE-160 | 160 | 60.0 | 41.6 | 44.0 |
+| SIZE-200 | 200 | 75.0 | 52.0 | 55.0 |
+| SIZE-240 | 240 | 90.0 | 62.4 | 66.0 |
+| SIZE-280 | 280 | 105.0 | 72.8 | 77.0 |
+
+### Strap slot offset
+`strap_slot_offset` moves the strap slot centers along Y (+ toward the toes), from the default -11 mm
+behind the leg axis. The `.scad` change is one `translate`. The slots are holes inside the shell, so the
+bounding box does not change. Validation keeps the front edge of a slot 1 mm behind the anterior cut
+(in practice an offset of 7.5 mm or less) and the back edge 2 mm inside the leg cavity at the lowest
+slot. The render is verified only in GitHub Actions: the workflow renders DEMO-M with
+`strap_slot_offset = -8`, checks the bounding box, and checks that the volume changes.
+
 ## Design notes
 
 - The leg is three chained hulls of thin elliptical disks: heel, ankle, calf, rim. Chained hulls keep the
@@ -261,20 +319,26 @@ gets smaller).
   Use `--common-scale` for one scale. The images in this README use the default.
 - The three-quarter plate ends in a straight cut. The optional toe wall (`plate_end_wall`) is a flat
   block with square edges.
+- The size table scales only the foot length and three widths. Calf, shell height and all other values
+  stay at DEMO-M, so the small sizes have a tall shell. No size set is rendered in CI.
+- `--report` reads any `out/<preset>.stl` that exists. It does not check that the STL is current, so
+  render again after a parameter change.
 
 ## Data
 
-All data is synthetic. The three presets (DEMO-S, DEMO-M, DEMO-L) and the sweep sets are invented round
-numbers, not measurements of any person.
+All data is synthetic. The three presets (DEMO-S, DEMO-M, DEMO-L), the sweep sets and the size sets are
+invented round numbers, not measurements of any person.
 
 ## Files
 
 - `afo_shell.scad` - the parametric model
 - `stl_view.scad` - shows one STL file for the PNG views
-- `afo.py` - validation, preset writer, OpenSCAD finder, renders, checks, mass estimate, sweep gallery
+- `afo.py` - validation, preset writer, OpenSCAD finder, renders, checks, mass estimate, sweep gallery,
+  report, diff, size table
 - `presets/afo_presets.json` - generated Customizer parameter sets
 - `presets/sweep_presets.json` - generated sweep parameter sets
-- `tests/test_afo.py`, `tests/test_features.py`, `tests/test_round1.py` - unit tests
+- `presets/size_presets.json` - generated size table (`--size-table`)
+- `tests/test_afo.py`, `tests/test_features.py`, `tests/test_round1.py`, `tests/test_round2.py` - unit tests
 - `docs/` - render images from the workflow
 - `.github/workflows/ci.yml` - tests, renders, mass estimate and gallery on each push
 
